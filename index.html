@@ -119,7 +119,36 @@
             </div>
           </div>
 
-          <!-- 上排 3 张海滨大场景海报卡 -->
+          <!-- 湖北双城教材版本切换 + 3→6 年级阶梯爬坡条 -->
+          <div class="curriculum-bar" aria-label="教材版本与阶梯爬坡">
+            <div class="edition-switcher" role="group" aria-label="切换教材版本">
+              <button class="edition-btn active" type="button" data-edition="pep" aria-pressed="true">
+                <strong>人教 PEP</strong>
+                <span>襄阳/通用 · 8册 851词</span>
+              </button>
+              <span class="edition-swap-arrow" aria-hidden="true">⇄</span>
+              <button class="edition-btn" type="button" data-edition="joinin" aria-pressed="false">
+                <strong>剑桥 Join In</strong>
+                <span>武汉专版 · 8册 1456词</span>
+              </button>
+            </div>
+
+            <div class="climb-banner-chip">
+              <div class="climb-meta">
+                <strong id="climb-tier-label" class="climb-tier-label">3→6 阶梯爬坡 · 第 1/8 阶 三上</strong>
+                <span id="climb-hint-text" class="climb-hint-text">听音选词为主 · 夯实核心基础</span>
+              </div>
+              <div id="climb-step-track" class="climb-step-track" role="group" aria-label="选择已解锁爬坡阶梯"></div>
+              <button id="btn-start-climb" class="btn-start-climb" type="button">
+                <span>开始爬坡</span>
+                <svg class="ui-ico-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M6 4l10 6-10 6V4z" fill="currentColor"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- 上排 4 张海滨大场景海报卡 -->
           <div class="poster-grid" role="group" aria-label="玩法模式切换">
             <button class="mode-btn poster-card active" type="button" data-mode="choice">
               <div class="poster-bg"></div>
@@ -134,9 +163,9 @@
                 <img src="assets/sprites/hero/portrait.png" alt="小鱼特工" onerror="this.style.display='none'">
               </div>
               <div class="poster-content">
-                <span class="mode-tag tag-recommend">三年级推荐 · CHOICE</span>
+                <span class="mode-tag tag-recommend">基础速射 · CHOICE</span>
                 <strong class="poster-title">听音选词行动</strong>
-                <p class="poster-desc">看词义听读音 4 选 1 速射，快速涂满竞技场！</p>
+                <p class="poster-desc">看词义听读音 4 选 1 速射，智破易混干扰项！</p>
               </div>
             </button>
 
@@ -153,7 +182,7 @@
                 <img src="assets/sprites/hero/idle-1.png" alt="小鱼拼读装填" onerror="this.style.display='none'">
               </div>
               <div class="poster-content">
-                <span class="mode-tag tag-advance">四年级进阶 · PHONICS</span>
+                <span class="mode-tag tag-advance">音节进阶 · PHONICS</span>
                 <strong class="poster-title">自然拼读连射</strong>
                 <p class="poster-desc">音节积木装填连击，精准拼出单词开火！</p>
               </div>
@@ -250,26 +279,66 @@
           </div>
         </section>
 
-        <!-- Tab 2: 单元远征（含贴纸档案切换） -->
+        <!-- Tab 2: 单元远征（全 8 册 + 贴纸档案切换） -->
         <section id="tab-units" class="tab-panel" role="tabpanel" aria-label="单元远征">
-          <div class="subtab-header">
+          <div class="units-top-strip">
+            <div class="edition-switcher compact" role="group" aria-label="单元页切换教材版本">
+              <button class="edition-btn active" type="button" data-edition="pep" aria-pressed="true">
+                <strong>人教 PEP</strong>
+                <span>襄阳/通用</span>
+              </button>
+              <span class="edition-swap-arrow" aria-hidden="true">⇄</span>
+              <button class="edition-btn" type="button" data-edition="joinin" aria-pressed="false">
+                <strong>剑桥 Join In</strong>
+                <span>武汉专版</span>
+              </button>
+            </div>
+            <div class="units-top-copy">
+              <span id="units-edition-hint" class="units-edition-hint">人教 PEP（襄阳/通用） · 共 40 关 851 词</span>
+              <p id="units-subtab-tip" class="subtab-tip">选择任一竞技场关卡，击败守关 Boss 解锁专属潮玩贴纸</p>
+            </div>
+          </div>
+          <div class="subtab-header units-grade-header">
             <div class="units-left-controls">
               <div class="grade-tabs" role="tablist" aria-label="书包年级册别">
                 <button class="grade-tab active" type="button" role="tab" aria-selected="true" data-semester="g3s1">
-                  <span>三年级上册</span>
-                  <span class="tab-count">4 关</span>
+                  <span>三上</span>
+                  <span class="tab-count">4</span>
                 </button>
                 <button class="grade-tab" type="button" role="tab" aria-selected="false" data-semester="g3s2">
-                  <span>三年级下册</span>
-                  <span class="tab-count">4 关</span>
+                  <span>三下</span>
+                  <span class="tab-count">4</span>
+                </button>
+                <button class="grade-tab" type="button" role="tab" aria-selected="false" data-semester="g4s1">
+                  <span>四上</span>
+                  <span class="tab-count">4</span>
+                </button>
+                <button class="grade-tab" type="button" role="tab" aria-selected="false" data-semester="g4s2">
+                  <span>四下</span>
+                  <span class="tab-count">4</span>
+                </button>
+                <button class="grade-tab" type="button" role="tab" aria-selected="false" data-semester="g5s1">
+                  <span>五上</span>
+                  <span class="tab-count">6</span>
+                </button>
+                <button class="grade-tab" type="button" role="tab" aria-selected="false" data-semester="g5s2">
+                  <span>五下</span>
+                  <span class="tab-count">6</span>
+                </button>
+                <button class="grade-tab" type="button" role="tab" aria-selected="false" data-semester="g6s1">
+                  <span>六上</span>
+                  <span class="tab-count">6</span>
+                </button>
+                <button class="grade-tab" type="button" role="tab" aria-selected="false" data-semester="g6s2">
+                  <span>六下</span>
+                  <span class="tab-count">6</span>
                 </button>
                 <button class="grade-tab" type="button" role="tab" aria-selected="false" data-semester="stickers">
-                  <span>贴纸档案墙</span>
-                  <span id="stickers-tab-count" class="tab-count">0/8</span>
+                  <span>贴纸墙</span>
+                  <span id="stickers-tab-count" class="tab-count">0/40</span>
                 </button>
               </div>
             </div>
-            <p id="units-subtab-tip" class="subtab-tip">选择任一竞技场关卡，击败守关 Boss 解锁专属潮玩贴纸</p>
           </div>
           <div id="unit-grid" class="unit-grid" aria-label="单元列表"></div>
           <div id="sticker-gallery" class="sticker-gallery hidden" aria-label="贴纸档案墙"></div>
@@ -798,6 +867,8 @@
               <div id="result-levelup-badge" class="levelup-badge hidden">LEVEL UP!</div>
             </div>
 
+            <div id="result-climb-banner" class="result-climb-banner hidden" role="status"></div>
+
             <div id="result-sticker-card" class="result-sticker-card hidden">
               <div id="result-sticker-crest" class="sticker-crest"></div>
               <div class="sticker-info">
@@ -836,6 +907,7 @@
         </div>
 
         <div class="result-actions">
+          <button id="btn-result-next-climb" class="btn-result btn-lime hidden" type="button">冲刺下一阶 →</button>
           <button id="btn-result-retry-wrong" class="btn-result btn-coral hidden" type="button">再练错词</button>
           <button id="btn-result-replay" class="btn-result btn-cyan" type="button">再来一局</button>
           <button id="btn-result-home" class="btn-result btn-lime" type="button">返回行动大厅</button>

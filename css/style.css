@@ -365,7 +365,7 @@ button:focus-visible {
 .home-stage {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 14px 22px;
+  padding: 12px 22px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -374,7 +374,7 @@ button:focus-visible {
 .tab-panel {
   display: none;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .tab-panel.active {
@@ -441,7 +441,7 @@ button:focus-visible {
 /* 上排：4 张阳光海滨大海报卡 */
 .poster-grid {
   flex: 1 1 0;
-  min-height: 204px;
+  min-height: 168px;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
@@ -4235,5 +4235,397 @@ button:focus-visible {
     flex: 1 1 auto;
     height: 42px;
     padding: 0 14px;
+  }
+}
+
+/* =========================================================
+   9. 湖北双城教材切换 & 3→6 年级阶梯爬坡系统
+   ========================================================= */
+
+.curriculum-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--border-card);
+  border-bottom: 4px solid var(--border-shadow);
+  background: var(--bg-card);
+}
+
+.edition-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1.5px solid #CBD5E1;
+  background: #F1F5F9;
+  flex-shrink: 0;
+}
+
+.edition-switcher.compact {
+  padding: 2px;
+}
+
+.edition-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: var(--text-soft);
+  text-align: left;
+  transition: all 0.14s ease;
+}
+
+.edition-switcher.compact .edition-btn {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+}
+
+.edition-btn strong {
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 1.15;
+  color: var(--text-main);
+}
+
+.edition-btn span {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  line-height: 1.15;
+}
+
+.edition-btn:hover:not(.active) {
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.edition-btn.active {
+  background: #0EA5E9;
+  border-color: #0284C7;
+  box-shadow: 0 2px 0 #0369A1;
+}
+
+.edition-btn.active[data-edition="joinin"] {
+  background: #8B5CF6;
+  border-color: #6D28D9;
+  box-shadow: 0 2px 0 #5B21B6;
+}
+
+.edition-btn.active strong,
+.edition-btn.active span {
+  color: #FFFFFF;
+}
+
+.edition-swap-arrow {
+  font-size: 14px;
+  font-weight: 900;
+  color: var(--text-muted);
+  padding: 0 2px;
+  user-select: none;
+}
+
+.climb-banner-chip {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.climb-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  min-width: 0;
+}
+
+.climb-tier-label {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.climb-hint-text {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
+.climb-step-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.climb-step-dot {
+  height: 26px;
+  min-width: 32px;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1.5px solid #CBD5E1;
+  background: #F1F5F9;
+  color: #94A3B8;
+  font-size: 10.5px;
+  font-weight: 800;
+  transition: all 0.12s ease;
+}
+
+.climb-step-dot.is-unlocked {
+  border-color: #38BDF8;
+  background: #E0F2FE;
+  color: #0369A1;
+}
+
+.climb-step-dot.is-cleared {
+  border-color: #65A30D;
+  background: #ECFCCB;
+  color: #3F6212;
+}
+
+.climb-step-dot.is-current {
+  border-color: #EA580C;
+  background: var(--orange);
+  color: #FFFFFF;
+  box-shadow: 0 2px 0 #9A3412;
+}
+
+.climb-step-dot.is-locked {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-start-climb {
+  height: 36px;
+  padding: 0 13px;
+  border-radius: var(--radius-sm);
+  border: 2px solid #3F6212;
+  border-bottom: 4px solid #365314;
+  background: var(--lime-neon);
+  color: #1A2E05;
+  font-size: 12.5px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: transform 0.1s ease, filter 0.14s ease;
+}
+
+.btn-start-climb:hover {
+  filter: brightness(1.04);
+  transform: translateY(-1px);
+}
+
+.btn-start-climb:active {
+  transform: translateY(2px);
+  border-bottom-width: 2px;
+}
+
+.units-top-strip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.units-top-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.units-edition-hint {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: var(--cyan);
+}
+
+.units-grade-header {
+  justify-content: flex-start;
+}
+
+.units-left-controls {
+  width: 100%;
+  overflow-x: auto;
+}
+
+#tab-units .grade-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+  gap: 5px;
+}
+
+#tab-units .grade-tab {
+  padding: 6px 10px;
+  gap: 5px;
+  font-size: 12.5px;
+}
+
+#tab-units .unit-grid,
+#tab-units .sticker-gallery {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+  align-content: start;
+}
+
+.spelling-slot.is-punct {
+  width: 22px;
+  border-style: dashed;
+  border-color: #CBD5E1;
+  border-bottom-width: 2px;
+  background: #F1F5F9;
+  color: var(--text-soft);
+  font-size: 16px;
+}
+
+.result-climb-banner {
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 2px solid #38BDF8;
+  background: #F0F9FF;
+  color: #0369A1;
+  font-size: 13px;
+  font-weight: 900;
+  text-align: center;
+}
+
+.result-climb-banner.is-promoted {
+  border-color: #65A30D;
+  background: #ECFCCB;
+  color: #365314;
+}
+
+.result-climb-banner.is-keep {
+  border-color: #F59E0B;
+  background: #FFFBEB;
+  color: #92400E;
+}
+
+@media (max-width: 1120px) {
+  .curriculum-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .climb-banner-chip {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .climb-meta {
+    align-items: flex-start;
+  }
+
+  .units-top-copy {
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 768px) {
+  .curriculum-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .edition-switcher {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .edition-btn {
+    flex: 1 1 0;
+    align-items: center;
+    text-align: center;
+    padding: 5px 6px;
+  }
+
+  .climb-banner-chip {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .climb-meta {
+    width: 100%;
+    align-items: flex-start;
+  }
+
+  .climb-hint-text {
+    max-width: 100%;
+  }
+
+  .climb-step-track {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    gap: 3px;
+  }
+
+  .climb-step-dot {
+    min-width: 28px;
+    height: 24px;
+    padding: 0 4px;
+    font-size: 10px;
+  }
+
+  .btn-start-climb {
+    height: 34px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+
+  .units-top-strip {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .units-top-copy {
+    align-items: flex-start;
+  }
+
+  #tab-units .grade-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  #tab-units .grade-tab {
+    padding: 5px 4px;
+    font-size: 11px;
+    gap: 3px;
+    white-space: nowrap;
+  }
+
+  #tab-units .grade-tab:last-child {
+    grid-column: 1 / -1;
   }
 }

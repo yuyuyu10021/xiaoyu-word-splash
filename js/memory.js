@@ -1,5 +1,14 @@
 import { createEmptyCard, fsrs, generatorParameters, Rating } from '../vendor/ts-fsrs/index.mjs';
-import { UNITS, ALL_WORDS, WORD_MAP } from '../data/words_g3.js';
+import {
+  SEMESTERS,
+  CLIMB_TIERS,
+  ALL_UNITS,
+  ALL_WORDS,
+  WORD_MAP,
+  UNIT_MAP,
+  getEditionUnits,
+  getEditionWords,
+} from '../data/wordbooks.js';
 
 const STORAGE_KEY = 'xiaoyu_word_splash_v1';
 
@@ -8,8 +17,6 @@ const fsrsParams = generatorParameters({
   enable_short_term: true,
 });
 const scheduler = fsrs(fsrsParams);
-
-const UNIT_MAP = new Map(UNITS.map((unit) => [unit.id, unit]));
 
 export const WEAPONS = [
   {
@@ -105,6 +112,15 @@ export const WEAPONS = [
 const WEAPON_MAP = new Map(WEAPONS.map((w) => [w.id, w]));
 const VALID_ROUND_SIZES = new Set([5, 10, 15]);
 const VALID_DIFFICULTIES = new Set(['easy', 'normal', 'hard']);
+const VALID_EDITIONS = new Set(['pep', 'joinin']);
+
+function normalizeClimbEntry(entry) {
+  const safe = entry && typeof entry === 'object' ? entry : {};
+  const bestTier = Math.max(0, Math.min(CLIMB_TIERS.length - 1, Math.floor(Number(safe.bestTier) || 0)));
+  const tier = Math.max(0, Math.min(bestTier, Math.floor(Number(safe.tier) || 0)));
+  const wins = Math.max(0, Math.floor(Number(safe.wins) || 0));
+  return { tier, bestTier, wins };
+}
 
 let memoryFallbackRaw = null;
 
@@ -243,6 +259,14 @@ function ensureStoreShape(parsed) {
   const roundSize = VALID_ROUND_SIZES.has(rawRoundSize) ? rawRoundSize : 10;
   const rawDifficulty = String(rawSettings.difficulty || '');
   const difficulty = VALID_DIFFICULTIES.has(rawDifficulty) ? rawDifficulty : 'normal';
+  const rawEdition = String(rawSettings.edition || '');
+  const edition = VALID_EDITIONS.has(rawEdition) ? rawEdition : 'pep';
+
+  const rawClimb = safe.climb && typeof safe.climb === 'object' ? safe.climb : {};
+  const climb = {
+    pep: normalizeClimbEntry(rawClimb.pep),
+    joinin: normalizeClimbEntry(rawClimb.joinin),
+  };
 
   const customWords = [];
   if (Array.isArray(safe.customWords)) {
@@ -269,7 +293,9 @@ function ensureStoreShape(parsed) {
     settings: {
       roundSize,
       difficulty,
+      edition,
     },
+    climb,
     customWords,
   };
 }
@@ -467,11 +493,12 @@ function sortWrongEntries(entries) {
   });
 }
 
-export function getWrongWords(unitId = null) {
+export function getWrongWords(unitId = null, edition = null) {
   const store = loadStore();
+  const activeEd = VALID_EDITIONS.has(edition) ? edition : store.settings.edition;
   const candidates = unitId
     ? UNIT_MAP.get(unitId)?.words ?? []
-    : [...ALL_WORDS, ...store.customWords];
+    : [...getEditionWords(activeEd), ...store.customWords];
   const wrongEntries = [];
 
   for (const word of candidates) {
@@ -484,13 +511,53 @@ export function getWrongWords(unitId = null) {
   return sortWrongEntries(wrongEntries).map((item) => item.word);
 }
 
+function prioritizeWordList(list, store, nowMs) {
+  const wrongPriority = [];
+  const duePriority = [];
+  const unseenPriority = [];
+  const reviewPriority = [];
+
+  for (const word of list) {
+    const state = normalizeCardState(store.cards[word.id]);
+    const isSeen = state.card.reps > 0 || state.rightCount > 0 || state.wrongCount > 0;
+
+    if (!state.mastered && state.wrongCount > 0) {
+      wrongPriority.push({ word, state });
+    } else if (isSeen && state.card.due.getTime() <= nowMs) {
+      duePriority.push({ word, state });
+    } else if (!isSeen) {
+      unseenPriority.push({ word, state });
+    } else {
+      reviewPriority.push({ word, state });
+    }
+  }
+
+  sortWrongEntries(wrongPriority);
+  duePriority.sort((a, b) => a.state.card.due.getTime() - b.state.card.due.getTime());
+  reviewPriority.sort((a, b) => {
+    if (a.state.mastered !== b.state.mastered) {
+      return a.state.mastered ? 1 : -1;
+    }
+    return a.state.card.due.getTime() - b.state.card.due.getTime();
+  });
+
+  return [
+    ...wrongPriority.map((item) => item.word),
+    ...duePriority.map((item) => item.word),
+    ...unseenPriority.map((item) => item.word),
+    ...reviewPriority.map((item) => item.word),
+  ];
+}
+
 export function selectRoundWords(unitId, count = 8, options = {}) {
   const targetCount = Math.max(1, Number(count) || 8);
-  const { wrongOnly = false } = options || {};
+  const { wrongOnly = false, edition = null } = options || {};
   const store = loadStore();
   const nowMs = Date.now();
+  const activeEd = VALID_EDITIONS.has(edition) ? edition : store.settings.edition;
+  const editionWords = getEditionWords(activeEd);
   const unit = unitId ? UNIT_MAP.get(unitId) : null;
-  const unitWords = unit ? unit.words : ALL_WORDS;
+  const unitWords = unit ? unit.words : editionWords;
 
   const picked = [];
   const pickedIds = new Set();
@@ -517,7 +584,7 @@ export function selectRoundWords(unitId, count = 8, options = {}) {
 
     if (picked.length < targetCount) {
       const globalWrong = [];
-      for (const word of ALL_WORDS) {
+      for (const word of editionWords) {
         if (pickedIds.has(word.id)) continue;
         const state = normalizeCardState(store.cards[word.id]);
         if (state.wrongCount > 0 && !state.mastered) {
@@ -547,39 +614,7 @@ export function selectRoundWords(unitId, count = 8, options = {}) {
   }
 
   // 正常出题队列：1. 最近答错待巩固词 -> 2. FSRS 已到期词 -> 3. 未学新词 -> 4. 其余巩固词
-  const wrongPriority = [];
-  const duePriority = [];
-  const unseenPriority = [];
-  const reviewPriority = [];
-
-  for (const word of unitWords) {
-    const state = normalizeCardState(store.cards[word.id]);
-    const isSeen = state.card.reps > 0 || state.rightCount > 0 || state.wrongCount > 0;
-
-    if (!state.mastered && state.wrongCount > 0) {
-      wrongPriority.push({ word, state });
-    } else if (isSeen && state.card.due.getTime() <= nowMs) {
-      duePriority.push({ word, state });
-    } else if (!isSeen) {
-      unseenPriority.push({ word, state });
-    } else {
-      reviewPriority.push({ word, state });
-    }
-  }
-
-  sortWrongEntries(wrongPriority);
-  duePriority.sort((a, b) => a.state.card.due.getTime() - b.state.card.due.getTime());
-  reviewPriority.sort((a, b) => {
-    if (a.state.mastered !== b.state.mastered) {
-      return a.state.mastered ? 1 : -1;
-    }
-    return a.state.card.due.getTime() - b.state.card.due.getTime();
-  });
-
-  addWords(wrongPriority.map((item) => item.word));
-  addWords(duePriority.map((item) => item.word));
-  addWords(unseenPriority.map((item) => item.word));
-  addWords(reviewPriority.map((item) => item.word));
+  addWords(prioritizeWordList(unitWords, store, nowMs));
 
   return picked;
 }
@@ -643,11 +678,13 @@ export function unlockSticker(unitId, stars = 3) {
   };
 }
 
-export function getUnlockedStickers() {
+export function getUnlockedStickers(edition = null) {
   const store = loadStore();
+  const activeEd = VALID_EDITIONS.has(edition) ? edition : store.settings.edition;
+  const units = getEditionUnits(activeEd);
   const result = [];
 
-  for (const unit of UNITS) {
+  for (const unit of units) {
     const record = store.stickers[unit.id];
     if (record?.unlocked) {
       result.push({
@@ -832,6 +869,7 @@ export function getSettings() {
   return {
     roundSize: store.settings.roundSize,
     difficulty: store.settings.difficulty,
+    edition: store.settings.edition,
   };
 }
 
@@ -849,11 +887,130 @@ export function saveSettings(partial = {}) {
       store.settings.difficulty = diff;
     }
   }
+  if (partial && partial.edition !== undefined) {
+    const ed = String(partial.edition || '');
+    if (VALID_EDITIONS.has(ed)) {
+      store.settings.edition = ed;
+    }
+  }
   saveStore(store);
   return {
     roundSize: store.settings.roundSize,
     difficulty: store.settings.difficulty,
+    edition: store.settings.edition,
   };
+}
+
+export function getClimbState(edition = null) {
+  const store = loadStore();
+  const activeEd = VALID_EDITIONS.has(edition) ? edition : store.settings.edition;
+  const entry = normalizeClimbEntry(store.climb?.[activeEd]);
+  const tierMeta = CLIMB_TIERS[entry.tier] || CLIMB_TIERS[0];
+  return {
+    edition: activeEd,
+    tier: entry.tier,
+    bestTier: entry.bestTier,
+    wins: entry.wins,
+    maxTier: CLIMB_TIERS.length - 1,
+    ...tierMeta,
+  };
+}
+
+export function setClimbTier(tier, edition = null) {
+  const store = loadStore();
+  const activeEd = VALID_EDITIONS.has(edition) ? edition : store.settings.edition;
+  const entry = normalizeClimbEntry(store.climb?.[activeEd]);
+  const target = Math.max(0, Math.min(entry.bestTier, Math.floor(Number(tier) || 0)));
+  store.climb[activeEd] = { ...entry, tier: target };
+  saveStore(store);
+  return getClimbState(activeEd);
+}
+
+export function recordClimbResult(tier, accuracy, defeated = false, edition = null) {
+  const store = loadStore();
+  const activeEd = VALID_EDITIONS.has(edition) ? edition : store.settings.edition;
+  const entry = normalizeClimbEntry(store.climb?.[activeEd]);
+  const currentTier = Math.max(0, Math.min(CLIMB_TIERS.length - 1, Math.floor(Number(tier) || 0)));
+  const maxTier = CLIMB_TIERS.length - 1;
+
+  if (defeated || accuracy < 80) {
+    return {
+      promoted: false,
+      passed: !defeated && accuracy >= 60,
+      prevTier: currentTier,
+      nextTier: currentTier,
+      bestTier: entry.bestTier,
+      bonusCoins: 0,
+      reachedTop: false,
+    };
+  }
+
+  const promoted = currentTier < maxTier && currentTier >= entry.bestTier;
+  const nextTier = currentTier < maxTier ? currentTier + 1 : currentTier;
+  const nextBest = Math.max(entry.bestTier, nextTier);
+  const bonusCoins = promoted ? 25 : currentTier === maxTier ? 30 : 12;
+
+  store.climb[activeEd] = {
+    tier: nextTier,
+    bestTier: nextBest,
+    wins: entry.wins + 1,
+  };
+  store.profile.coins += bonusCoins;
+  saveStore(store);
+
+  return {
+    promoted,
+    passed: true,
+    prevTier: currentTier,
+    nextTier,
+    bestTier: nextBest,
+    bonusCoins,
+    reachedTop: currentTier === maxTier,
+  };
+}
+
+export function selectClimbWords(tier = 0, count = 10, edition = null) {
+  const store = loadStore();
+  const activeEd = VALID_EDITIONS.has(edition) ? edition : store.settings.edition;
+  const targetTier = Math.max(0, Math.min(SEMESTERS.length - 1, Math.floor(Number(tier) || 0)));
+  const targetCount = Math.max(1, Number(count) || 10);
+  const nowMs = Date.now();
+  const units = getEditionUnits(activeEd);
+
+  const curSemId = SEMESTERS[targetTier].id;
+  const prevSemIds = new Set(SEMESTERS.slice(0, targetTier).map((s) => s.id));
+
+  const curWords = units.filter((u) => u.grade === curSemId).flatMap((u) => u.words);
+  const prevWords = units.filter((u) => prevSemIds.has(u.grade)).flatMap((u) => u.words);
+
+  const reviewRatio = targetTier === 0 ? 0 : Math.min(0.35, 0.2 + targetTier * 0.02);
+  const prevTarget = Math.min(prevWords.length, Math.round(targetCount * reviewRatio));
+  const curTarget = targetCount - prevTarget;
+
+  const picked = [];
+  const pickedIds = new Set();
+  const addFrom = (list, limit) => {
+    for (const w of list) {
+      if (picked.length >= limit || picked.length >= targetCount) break;
+      if (!pickedIds.has(w.id)) {
+        pickedIds.add(w.id);
+        picked.push(w);
+      }
+    }
+  };
+
+  addFrom(prioritizeWordList(curWords, store, nowMs), curTarget);
+  if (prevTarget > 0) {
+    addFrom(prioritizeWordList(prevWords, store, nowMs), curTarget + prevTarget);
+  }
+  if (picked.length < targetCount) {
+    addFrom(prioritizeWordList(curWords, store, nowMs), targetCount);
+  }
+  if (picked.length < targetCount) {
+    addFrom(prioritizeWordList(prevWords, store, nowMs), targetCount);
+  }
+
+  return picked;
 }
 
 export function getCustomWords() {

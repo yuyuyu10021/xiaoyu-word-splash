@@ -2,7 +2,21 @@
  * 《INK SQUAD · 小鱼彩墨行动》核心游戏状态机与全屏控制台 UI 控制器
  */
 
-import { UNITS, ALL_WORDS, WORD_MAP, PRAISE_LINES, ENCOURAGE_LINES, BOSS_LINES } from '../data/words_g3.js';
+import {
+  EDITIONS,
+  SEMESTERS,
+  SEMESTER_SHORT_LABELS,
+  CLIMB_TIERS,
+  CONFUSABLE_CLUSTERS,
+  ALL_WORDS,
+  getEditionMeta,
+  getEditionUnits,
+  getEditionWords,
+  getUnitById,
+  PRAISE_LINES,
+  ENCOURAGE_LINES,
+  BOSS_LINES,
+} from '../data/wordbooks.js';
 import {
   WEAPONS,
   getCardState,
@@ -26,6 +40,10 @@ import {
   saveSettings,
   getCustomWords,
   saveCustomWords,
+  getClimbState,
+  setClimbTier,
+  recordClimbResult,
+  selectClimbWords,
 } from './memory.js';
 import { audio, WORD_AUDIO_MAP } from './audio.js';
 import { VfxStage } from './vfx.js';
@@ -84,6 +102,45 @@ const PHONICS_DISTRACTORS = [
   'ba', 'pe', 'ti', 'er', 'oo', 'ea', 'sh', 'ch', 'le', 'ing',
   'ca', 'bo', 'ra', 'mi', 'su', 'lo', 'ke', 'ta', 'ni', 'pl',
 ];
+
+const PHONICS_CONFUSABLE_MAP = {
+  ee: ['ea', 'ie'],
+  ea: ['ee', 'ai'],
+  ai: ['ay', 'ei'],
+  ay: ['ai', 'ey'],
+  sh: ['ch', 'th'],
+  ch: ['sh', 'th'],
+  th: ['sh', 'ch'],
+  ow: ['ou', 'oa'],
+  ou: ['ow', 'au'],
+  oa: ['ow', 'oo'],
+  oo: ['ou', 'oa'],
+  ar: ['er', 'or'],
+  er: ['ar', 'ir', 'ur'],
+  ir: ['er', 'ur'],
+  or: ['ar', 'er'],
+  ck: ['ke', 'k'],
+  igh: ['ite', 'y'],
+  tion: ['sion', 'sh'],
+  sion: ['tion', 'sh'],
+  ph: ['f', 'gh'],
+  wh: ['w', 'h'],
+  kn: ['n', 'gn'],
+};
+
+const CONFUSABLE_MAP = new Map();
+for (const cluster of CONFUSABLE_CLUSTERS) {
+  const lowered = cluster.map((w) => String(w).toLowerCase());
+  for (const w of lowered) {
+    if (!CONFUSABLE_MAP.has(w)) CONFUSABLE_MAP.set(w, new Set());
+    const set = CONFUSABLE_MAP.get(w);
+    for (const peer of lowered) {
+      if (peer !== w) set.add(peer);
+    }
+  }
+}
+
+const VALID_SEMESTER_IDS = new Set(SEMESTERS.map((s) => s.id));
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -235,16 +292,15 @@ const BOSS_PROFILES = {
   },
 };
 
-const UNIT_BOSS_SKIN = {
-  'g3s1-u1': 'boss_dj',
-  'g3s1-u2': 'boss_octo',
-  'g3s1-u3': 'boss_dino',
-  'g3s1-u4': 'boss_dj',
-  'g3s2-u1': 'boss_octo',
-  'g3s2-u2': 'boss_octo',
-  'g3s2-u3': 'boss_dj',
-  'g3s2-u4': 'boss_dino',
-};
+function getBossSkinForUnit(unit) {
+  if (unit?.bossSkin && BOSS_PROFILES[unit.bossSkin]) {
+    return unit.bossSkin;
+  }
+  const active = getActiveUnits();
+  const idx = unit ? active.findIndex((u) => u.id === unit.id) : 0;
+  const skins = ['boss_dj', 'boss_octo', 'boss_dino'];
+  return skins[(idx >= 0 ? idx : 0) % skins.length];
+}
 
 function createWeaponSvg(colors = ['#00D2FF', '#FF7A00'], weaponId = 'classic') {
   const c1 = colors[0] || '#00D2FF';
@@ -348,21 +404,27 @@ function createWeaponSvg(colors = ['#00D2FF', '#FF7A00'], weaponId = 'classic') 
 }
 
 const initialSettings = getSettings();
+const initialEdition = initialSettings.edition === 'joinin' ? 'joinin' : 'pep';
+const initialUnits = getEditionUnits(initialEdition);
 
 const state = {
   screen: 'home', // home | battle | result
   activeTab: 'lobby', // lobby | units | boss | wrong | arsenal
+  edition: initialEdition, // pep | joinin
   mode: 'choice', // choice | phonics | spelling | mixed
   difficulty: initialSettings.difficulty || 'normal', // easy | normal | hard
-  semester: 'g3s1', // g3s1 | g3s2 | stickers
+  semester: 'g3s1', // g3s1..g6s2 | stickers
   wrongSubTab: 'wrong', // wrong | favorites | custom
-  selectedUnitId: UNITS[0]?.id || 'g3s1-u1',
+  selectedUnitId: initialUnits[0]?.id || 'g3s1-u1',
   roundSize: initialSettings.roundSize || 10,
 
   bossTier: 15, // 15 | 25 | 40
   selectedBossSkin: 'boss_dj', // boss_dj | boss_octo | boss_dino
   arsenalPreviewWeaponId: null,
   isBossTrial: false,
+  isClimbMode: false,
+  climbTier: 0,
+  climbResult: null,
   bossPhase: 1,
   interrupts: 0,
 
@@ -472,8 +534,14 @@ const els = {
   homeCoins: $('home-coins'),
 
   unitsSubtabTip: $('units-subtab-tip'),
+  unitsEditionHint: $('units-edition-hint'),
   unitGrid: $('unit-grid'),
   stickerGallery: $('sticker-gallery'),
+
+  climbTierLabel: $('climb-tier-label'),
+  climbStepTrack: $('climb-step-track'),
+  climbHintText: $('climb-hint-text'),
+  btnStartClimb: $('btn-start-climb'),
 
   bossTrialSummary: $('boss-trial-summary'),
   bossShowcaseTitle: $('boss-showcase-title'),
@@ -575,11 +643,13 @@ const els = {
   resultStickerCard: $('result-sticker-card'),
   resultStickerCrest: $('result-sticker-crest'),
   resultStickerName: $('result-sticker-name'),
+  resultClimbBanner: $('result-climb-banner'),
   reportUnitName: $('report-unit-name'),
   metricTodayWords: $('metric-today-words'),
   metricAccuracy: $('metric-accuracy'),
   metricMaxCombo: $('metric-max-combo'),
   resultWordList: $('result-word-list'),
+  btnResultNextClimb: $('btn-result-next-climb'),
   btnResultRetryWrong: $('btn-result-retry-wrong'),
   btnResultReplay: $('btn-result-replay'),
   btnResultHome: $('btn-result-home'),
@@ -724,17 +794,85 @@ function updateEyeTimersUI() {
    首页大厅 & 5 Tab 渲染
    ========================================================= */
 
+function getActiveUnits() {
+  return getEditionUnits(state.edition);
+}
+
+function getActiveWords() {
+  return getEditionWords(state.edition);
+}
+
+function getSemesterShort(grade) {
+  return SEMESTER_SHORT_LABELS[grade] || '三上';
+}
+
+function switchEdition(nextEdition) {
+  const ed = nextEdition === 'joinin' ? 'joinin' : 'pep';
+  const saved = saveSettings({ edition: ed });
+  state.edition = saved.edition;
+  const activeUnits = getActiveUnits();
+  if (!activeUnits.some((u) => u.id === state.selectedUnitId)) {
+    const semTarget = state.semester === 'stickers' ? 'g3s1' : state.semester;
+    const matched = activeUnits.find((u) => u.grade === semTarget) || activeUnits[0];
+    if (matched) state.selectedUnitId = matched.id;
+  }
+  renderHome();
+}
+
 function getSelectedUnit() {
+  const activeUnits = getActiveUnits();
   return (
-    UNITS.find((u) => u.id === state.selectedUnitId) ||
-    UNITS.find((u) => u.grade === state.semester) ||
-    UNITS[0]
+    activeUnits.find((u) => u.id === state.selectedUnitId) ||
+    activeUnits.find((u) => u.grade === state.semester) ||
+    activeUnits[0]
   );
 }
 
+function renderCurriculumBar() {
+  document.querySelectorAll('.edition-btn').forEach((btn) => {
+    const active = btn.dataset.edition === state.edition;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  const climb = getClimbState(state.edition);
+  if (els.climbTierLabel) {
+    els.climbTierLabel.textContent = `3→6 阶梯爬坡 · 第 ${climb.tier + 1}/${climb.maxTier + 1} 阶 ${climb.short}`;
+  }
+  if (els.climbHintText) {
+    els.climbHintText.textContent = climb.modeHint;
+  }
+  if (els.climbStepTrack) {
+    els.climbStepTrack.textContent = '';
+    CLIMB_TIERS.forEach((item) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const unlocked = item.tier <= climb.bestTier;
+      const isCur = item.tier === climb.tier;
+      const cleared = item.tier < climb.bestTier || (item.tier === climb.maxTier && climb.wins > 0 && climb.bestTier === climb.maxTier);
+      btn.className = `climb-step-dot ${isCur ? 'is-current' : ''} ${cleared ? 'is-cleared' : ''} ${unlocked ? 'is-unlocked' : 'is-locked'}`.trim();
+      btn.textContent = item.short;
+      btn.title = unlocked
+        ? `${item.title}（${item.modeHint}）· 点击切换挑战此阶`
+        : `${item.title} · 通关前一阶（准确率≥80%）解锁`;
+      btn.disabled = !unlocked;
+      btn.dataset.climbTier = String(item.tier);
+      btn.addEventListener('click', () => {
+        audio.unlock();
+        audio.playSfx('click');
+        setClimbTier(item.tier, state.edition);
+        renderHome();
+      });
+      els.climbStepTrack.appendChild(btn);
+    });
+  }
+}
+
 function renderHome() {
-  const unlockedStickers = getUnlockedStickers();
-  const wrongWords = getWrongWords();
+  const activeUnits = getActiveUnits();
+  const editionMeta = getEditionMeta(state.edition);
+  const unlockedStickers = getUnlockedStickers(state.edition);
+  const wrongWords = getWrongWords(null, state.edition);
   const favoriteWords = getFavoriteWords();
   const customWords = getCustomWords();
   const todayWords = getTodayWordsCountSafe();
@@ -742,10 +880,10 @@ function renderHome() {
 
   if (els.homeTodayCount) els.homeTodayCount.textContent = String(todayWords);
   if (els.homeStickerCount) {
-    els.homeStickerCount.textContent = `${unlockedStickers.length}/${UNITS.length}`;
+    els.homeStickerCount.textContent = `${unlockedStickers.length}/${activeUnits.length}`;
   }
   if (els.stickersTabCount) {
-    els.stickersTabCount.textContent = `${unlockedStickers.length}/${UNITS.length}`;
+    els.stickersTabCount.textContent = `${unlockedStickers.length}/${activeUnits.length}`;
   }
 
   if (els.tabWrongBadge) {
@@ -754,13 +892,17 @@ function renderHome() {
   }
 
   if (els.lobbyCurrentUnit && currentUnit) {
-    const semShort = currentUnit.grade === 'g3s2' ? '三下' : '三上';
-    els.lobbyCurrentUnit.textContent = `${semShort} ${currentUnit.unitLabel} · ${currentUnit.title}`;
+    const semShort = getSemesterShort(currentUnit.grade);
+    els.lobbyCurrentUnit.textContent = `${editionMeta.name} · ${semShort} ${currentUnit.unitLabel} · ${currentUnit.title}`;
   }
 
   if (els.quickStartSub && currentUnit) {
-    const semShort = currentUnit.grade === 'g3s2' ? '三下' : '三上';
-    els.quickStartSub.textContent = `${semShort} ${currentUnit.unitLabel} · ${state.roundSize}词行动`;
+    const semShort = getSemesterShort(currentUnit.grade);
+    els.quickStartSub.textContent = `${editionMeta.name} · ${semShort} ${currentUnit.unitLabel} · ${state.roundSize}词`;
+  }
+
+  if (els.unitsEditionHint) {
+    els.unitsEditionHint.textContent = `${editionMeta.shortLabel} · 共 ${activeUnits.length} 关 ${getActiveWords().length} 词`;
   }
 
   if (els.lobbyWrongStatus && els.lobbyWrongCta) {
@@ -784,11 +926,20 @@ function renderHome() {
     btn.classList.toggle('active', Number(btn.dataset.roundSize) === state.roundSize);
   });
   document.querySelectorAll('.grade-tab').forEach((tab) => {
-    const active = tab.dataset.semester === state.semester;
+    const sem = tab.dataset.semester;
+    const active = sem === state.semester;
     tab.classList.toggle('active', active);
     tab.setAttribute('aria-selected', active ? 'true' : 'false');
+    if (sem && sem !== 'stickers') {
+      const cntEl = tab.querySelector('.tab-count');
+      if (cntEl) {
+        const cnt = activeUnits.filter((u) => u.grade === sem).length;
+        cntEl.textContent = `${cnt}`;
+      }
+    }
   });
 
+  renderCurriculumBar();
   renderUnitsOrStickers(unlockedStickers);
   renderBossTab();
   renderWrongAndFavoritesTab(wrongWords, favoriteWords, customWords);
@@ -820,7 +971,7 @@ function renderUnitGrid() {
   if (!els.unitGrid) return;
   els.unitGrid.textContent = '';
 
-  const semesterUnits = UNITS.filter((u) => u.grade === state.semester);
+  const semesterUnits = getActiveUnits().filter((u) => u.grade === state.semester);
 
   for (const unit of semesterUnits) {
     const prog = getUnitProgress(unit.id);
@@ -923,7 +1074,7 @@ function renderStickersTab(unlockedStickers) {
   const unlockedMap = new Map(unlockedStickers.map((s) => [s.unitId, s]));
   els.stickerGallery.textContent = '';
 
-  for (const unit of UNITS) {
+  for (const unit of getActiveUnits()) {
     const rec = unlockedMap.get(unit.id);
     const cell = document.createElement('div');
     cell.className = `sticker-cell ${rec ? 'unlocked' : 'locked'}`;
@@ -1341,7 +1492,7 @@ function makeEncounter(archetype, hp, unit, opts = {}) {
   const safeHp = Math.max(1, hp);
   const seq = Number(opts.seq) || 0;
   if (archetype === 'boss') {
-    const bossSkin = opts.bossSkinOverride || (unit?.id && UNIT_BOSS_SKIN[unit.id]) || 'boss_dj';
+    const bossSkin = opts.bossSkinOverride || getBossSkinForUnit(unit);
     const bossProf = BOSS_PROFILES[bossSkin] || BOSS_PROFILES.boss_dj;
     const displayName = opts.bossSkinOverride
       ? bossProf.name
@@ -1467,6 +1618,25 @@ function isCurrentBoss() {
 }
 
 function getEffectiveMode() {
+  if (state.isClimbMode) {
+    const enc = getCurrentEncounter();
+    const t = state.climbTier;
+    if (t <= 1) {
+      if (enc?.enemyType === 'boss' && state.wordIndex % 2 === 1) return 'phonics';
+      return 'choice';
+    }
+    if (t <= 3) {
+      if (enc?.archetype === 'raider' || enc?.enemyType === 'boss') return 'phonics';
+      return state.wordIndex % 3 === 2 ? 'phonics' : 'choice';
+    }
+    if (t <= 5) {
+      if (enc?.enemyType === 'boss' && enc.hp <= 1) return 'spelling';
+      if (enc?.archetype === 'raider' || enc?.archetype === 'elite') return 'phonics';
+      return state.wordIndex % 3 === 1 ? 'phonics' : 'choice';
+    }
+    if (enc?.enemyType === 'boss' || state.wordIndex % 4 === 3) return 'spelling';
+    return state.wordIndex % 2 === 1 ? 'phonics' : 'choice';
+  }
   if (state.mode !== 'mixed') return state.mode;
   const enc = getCurrentEncounter();
   if (state.isBossTrial) {
@@ -1494,12 +1664,13 @@ function getCurrentEncounterNumber() {
 
 function startUnitRound(unitId, wrongOnly = false) {
   clearPendingTimers();
-  const selected = selectRoundWords(unitId, state.roundSize, { wrongOnly });
+  const selected = selectRoundWords(unitId, state.roundSize, { wrongOnly, edition: state.edition });
   if (!selected || selected.length === 0) return;
   beginRound({
     unitId,
     isWrongOnlyMode: wrongOnly,
     isBossTrial: false,
+    isClimbMode: false,
     words: selected,
   });
 }
@@ -1512,6 +1683,7 @@ function startCustomWrongRound(wordsList, title = '错词特训') {
     customTitle: title,
     isWrongOnlyMode: true,
     isBossTrial: false,
+    isClimbMode: false,
     words: wordsList.slice(0, state.roundSize),
   });
 }
@@ -1524,6 +1696,7 @@ function startCustomWordsRound(wordsList, title = '自定义词表') {
     customTitle: title,
     isWrongOnlyMode: false,
     isBossTrial: false,
+    isClimbMode: false,
     words: wordsList,
   });
 }
@@ -1532,23 +1705,57 @@ function startBossTrial(tier = state.bossTier) {
   clearPendingTimers();
   const count = Math.max(10, Number(tier) || 15);
   state.bossTier = count;
-  const words = selectRoundWords(null, count, { wrongOnly: false });
+  const words = selectRoundWords(null, count, { wrongOnly: false, edition: state.edition });
   if (!words || words.length === 0) return;
   beginRound({
     unitId: null,
     customTitle: `Boss 试炼 (${count}词)`,
     isWrongOnlyMode: false,
     isBossTrial: true,
+    isClimbMode: false,
     words: shuffleArray(words),
   });
 }
 
-function beginRound({ unitId, customTitle = '', isWrongOnlyMode = false, isBossTrial = false, words }) {
+function startClimbRound(tierOverride = null) {
+  clearPendingTimers();
+  const climb = getClimbState(state.edition);
+  const targetTier =
+    tierOverride !== null && tierOverride !== undefined
+      ? Math.max(0, Math.min(CLIMB_TIERS.length - 1, Number(tierOverride) || 0))
+      : climb.tier;
+  const tierMeta = CLIMB_TIERS[targetTier] || CLIMB_TIERS[0];
+  const words = selectClimbWords(targetTier, state.roundSize, state.edition);
+  if (!words || words.length === 0) return;
+  const edMeta = getEditionMeta(state.edition);
+  beginRound({
+    unitId: null,
+    customTitle: `${edMeta.name} 阶梯爬坡 · 第${targetTier + 1}阶 (${tierMeta.short})`,
+    isWrongOnlyMode: false,
+    isBossTrial: false,
+    isClimbMode: true,
+    climbTier: targetTier,
+    words,
+  });
+}
+
+function beginRound({
+  unitId,
+  customTitle = '',
+  isWrongOnlyMode = false,
+  isBossTrial = false,
+  isClimbMode = false,
+  climbTier = 0,
+  words,
+}) {
   ensureStage();
   state.unitId = unitId;
   state.customTitle = customTitle;
   state.isWrongOnlyMode = isWrongOnlyMode;
   state.isBossTrial = isBossTrial;
+  state.isClimbMode = Boolean(isClimbMode);
+  state.climbTier = Number(climbTier) || 0;
+  state.climbResult = null;
   state.bossPhase = 1;
   state.interrupts = 0;
 
@@ -1561,7 +1768,7 @@ function beginRound({ unitId, customTitle = '', isWrongOnlyMode = false, isBossT
   state.lastDefeated = false;
   state.showCnHint = state.difficulty !== 'hard';
 
-  const unit = unitId ? UNITS.find((u) => u.id === unitId) : null;
+  const unit = unitId ? getUnitById(unitId) : null;
   state.encounters = buildEncounterPlan(words.length, isBossTrial, unit);
   state.encounterIndex = 0;
 
@@ -1612,13 +1819,14 @@ function beginRound({ unitId, customTitle = '', isWrongOnlyMode = false, isBossT
   }
 
   if (els.battleUnitLabel) {
+    const edMeta = getEditionMeta(state.edition);
     if (isBossTrial) {
-      els.battleUnitLabel.textContent = `Boss 试炼 / 阶段 Ⅰ · ${words.length}词`;
+      els.battleUnitLabel.textContent = `Boss 试炼 · ${edMeta.name} / 阶段 Ⅰ · ${words.length}词`;
     } else if (unit) {
-      const semShort = unit.grade === 'g3s2' ? '三下' : '三上';
-      els.battleUnitLabel.textContent = `彩墨行动 / ${semShort} ${unit.unitLabel}`;
+      const semShort = getSemesterShort(unit.grade);
+      els.battleUnitLabel.textContent = `${edMeta.name} / ${semShort} ${unit.unitLabel}`;
     } else {
-      els.battleUnitLabel.textContent = `彩墨行动 / ${customTitle || '错词特训'}`;
+      els.battleUnitLabel.textContent = `${customTitle || '错词特训'}`;
     }
   }
 
@@ -1644,6 +1852,8 @@ function loadCurrentQuestion(isEncounterStart = false) {
   const effMode = getEffectiveMode();
   if (state.difficulty === 'hard') {
     state.showCnHint = false;
+  } else if (state.isClimbMode && state.climbTier >= 4) {
+    state.showCnHint = !(effMode === 'choice' && (enc.archetype === 'elite' || enc.archetype === 'boss'));
   } else if (state.mode === 'mixed') {
     state.showCnHint = !(effMode === 'choice' && (enc.archetype === 'elite' || enc.archetype === 'boss'));
   }
@@ -1658,7 +1868,11 @@ function loadCurrentQuestion(isEncounterStart = false) {
 
   if (els.correctionBox) els.correctionBox.classList.add('hidden');
   if (els.promptModeLabel) {
-    const prefix = state.mode === 'mixed' ? '混合突击 · ' : '目标情报 / ';
+    const prefix = state.isClimbMode
+      ? `第${state.climbTier + 1}阶爬坡 · `
+      : state.mode === 'mixed'
+        ? '混合突击 · '
+        : '目标情报 / ';
     const modeTag =
       effMode === 'spelling'
         ? '键盘拼写'
@@ -1941,20 +2155,87 @@ function renderActionZone(word) {
   }
 }
 
+function levenshteinDist(a, b) {
+  const s1 = String(a || '');
+  const s2 = String(b || '');
+  const m = s1.length;
+  const n = s2.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  if (Math.abs(m - n) > 4) return Math.abs(m - n) + 2;
+  const dp = new Array(n + 1);
+  for (let j = 0; j <= n; j++) dp[j] = j;
+  for (let i = 1; i <= m; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const tmp = dp[j];
+      const cost = s1[i - 1] === s2[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+      prev = tmp;
+    }
+  }
+  return dp[n];
+}
+
+function extractZhTokens(zh) {
+  return new Set(
+    String(zh || '')
+      .replace(/\([^)]*\)|（[^）]*）/g, '')
+      .split(/[；;，,、/\s]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 1)
+  );
+}
+
+function isSemanticallyConflicting(wordA, wordB) {
+  const tA = extractZhTokens(wordA?.zh);
+  const tB = extractZhTokens(wordB?.zh);
+  if (tA.size === 0 || tB.size === 0) return false;
+  for (const tok of tA) {
+    if (tB.has(tok)) return true;
+  }
+  return false;
+}
+
 function buildChoiceOptions(targetWord) {
   const diff = getDifficultyConfig();
+  const useSmart = diff.smartDistractor || (state.isClimbMode && state.climbTier >= 2);
   const desiredCount = state.difficulty !== 'easy' || state.wordIndex >= 2 ? 4 : 3;
-  const targetEn = String(targetWord.en || '').toLowerCase();
+  const targetEn = String(targetWord.en || '').toLowerCase().trim();
   const seenEn = new Set([targetEn]);
+  const confPeers = CONFUSABLE_MAP.get(targetEn);
+  const targetGrade = String(targetWord.unitId || '').replace(/^ji-/, '').slice(0, 4);
+  const targetSuffix2 = targetEn.length >= 4 ? targetEn.slice(-2) : '';
+  const targetSuffix3 = targetEn.length >= 5 ? targetEn.slice(-3) : '';
 
-  const candidates = ALL_WORDS.filter((w) => w.id !== targetWord.id);
+  const activePool = getActiveWords();
+  const basePool = activePool.length >= 12 ? activePool : ALL_WORDS;
+  const candidates = basePool.filter(
+    (w) =>
+      w.id !== targetWord.id &&
+      String(w.en || '').toLowerCase().trim() !== targetEn &&
+      !isSemanticallyConflicting(targetWord, w)
+  );
+
   const scored = candidates.map((w) => {
-    const en = String(w.en || '').toLowerCase();
-    let score = Math.random() * 1.4;
-    if (w.unitId === targetWord.unitId) score += diff.smartDistractor ? 1.5 : 4.0;
-    if (diff.smartDistractor) {
-      if (en[0] && targetEn[0] && en[0] === targetEn[0]) score += 3.0;
-      if (Math.abs(en.length - targetEn.length) <= 1) score += 2.0;
+    const en = String(w.en || '').toLowerCase().trim();
+    const wGrade = String(w.unitId || '').replace(/^ji-/, '').slice(0, 4);
+    let score = Math.random() * 1.15;
+    if (w.unitId === targetWord.unitId) {
+      score += useSmart ? 2.6 : 4.2;
+    } else if (targetGrade && wGrade === targetGrade) {
+      score += 1.4;
+    }
+    if (useSmart) {
+      if (confPeers && confPeers.has(en)) score += 9.0;
+      const dist = levenshteinDist(en, targetEn);
+      if (dist === 1) score += 6.5;
+      else if (dist === 2) score += 3.8;
+      if (en[0] && targetEn[0] && en[0] === targetEn[0]) score += 2.4;
+      if (targetSuffix3 && en.endsWith(targetSuffix3)) score += 3.4;
+      else if (targetSuffix2 && en.endsWith(targetSuffix2)) score += 2.1;
+      if (Math.abs(en.length - targetEn.length) <= 1) score += 1.6;
     }
     return { w, score };
   });
@@ -1964,7 +2245,7 @@ function buildChoiceOptions(targetWord) {
   const distractors = [];
   for (const item of scored) {
     if (distractors.length >= desiredCount - 1) break;
-    const key = String(item.w.en || '').toLowerCase();
+    const key = String(item.w.en || '').toLowerCase().trim();
     if (!seenEn.has(key)) {
       seenEn.add(key);
       distractors.push(item.w);
@@ -2041,8 +2322,26 @@ function setupPhonicsRound(word) {
   const needed = getTargetSyllables(word);
   const neededSet = new Set(needed.map((s) => s.toLowerCase()));
 
-  const unit = UNITS.find((u) => u.id === word.unitId);
-  const candidateDistractors = [];
+  const confusableSyllables = [];
+  for (const seg of needed) {
+    const low = seg.toLowerCase();
+    for (const [pat, alts] of Object.entries(PHONICS_CONFUSABLE_MAP)) {
+      if (low.includes(pat)) {
+        for (const alt of alts) {
+          const swapped = low.replace(pat, alt);
+          if (swapped && !neededSet.has(swapped) && !confusableSyllables.includes(swapped)) {
+            confusableSyllables.push(swapped);
+          }
+          if (!neededSet.has(alt) && !confusableSyllables.includes(alt)) {
+            confusableSyllables.push(alt);
+          }
+        }
+      }
+    }
+  }
+
+  const unit = getUnitById(word.unitId);
+  const candidateDistractors = [...confusableSyllables];
   if (unit) {
     for (const w of unit.words) {
       if (w.id === word.id || !Array.isArray(w.syllables)) continue;
@@ -2061,7 +2360,9 @@ function setupPhonicsRound(word) {
 
   const targetTotalTiles = Math.min(6, Math.max(4, needed.length + 2));
   const extraCount = Math.max(1, targetTotalTiles - needed.length);
-  const extras = shuffleArray(candidateDistractors).slice(0, extraCount);
+  const priorityConf = confusableSyllables.slice(0, Math.min(2, extraCount));
+  const remainingPool = candidateDistractors.filter((s) => !priorityConf.includes(s));
+  const extras = [...priorityConf, ...shuffleArray(remainingPool)].slice(0, extraCount);
 
   const rawTiles = [...needed, ...extras];
   const shuffled = shuffleArray(
@@ -2183,20 +2484,35 @@ function setupSpellingRound(word) {
   });
 }
 
+function normalizeSpellingToken(text) {
+  return String(text || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\.{2,}/g, '')
+    .replace(/[\s'’\-!?.,"]/g, '');
+}
+
 function renderSpellingSlots(word, typedRaw) {
   if (!els.spellingSlots || !word) return;
   els.spellingSlots.textContent = '';
 
-  const targetFull = String(word.en || '');
-  const typedClean = String(typedRaw || '').replace(/\s+/g, '');
+  const targetFull = String(word.en || '').replace(/\.{2,}/g, ' ').replace(/\s+/g, ' ').trim();
+  const typedClean = normalizeSpellingToken(typedRaw);
   let letterIdx = 0;
 
   for (let i = 0; i < targetFull.length; i++) {
     const ch = targetFull[i];
-    if (/\s/.test(ch)) {
-      const gap = document.createElement('div');
-      gap.className = 'spelling-space-gap';
-      els.spellingSlots.appendChild(gap);
+    if (/[\s'’\-!?.,"]/.test(ch)) {
+      if (/\s/.test(ch)) {
+        const gap = document.createElement('div');
+        gap.className = 'spelling-space-gap';
+        els.spellingSlots.appendChild(gap);
+      } else {
+        const punct = document.createElement('div');
+        punct.className = 'spelling-slot is-punct';
+        punct.textContent = ch;
+        els.spellingSlots.appendChild(punct);
+      }
       continue;
     }
 
@@ -2227,8 +2543,8 @@ function submitSpellingAnswer() {
   const word = getCurrentWord();
   if (!word || !els.spellingInput) return;
 
-  const typedClean = els.spellingInput.value.trim().toLowerCase().replace(/\s+/g, '');
-  const targetClean = String(word.en || '').trim().toLowerCase().replace(/\s+/g, '');
+  const typedClean = normalizeSpellingToken(els.spellingInput.value);
+  const targetClean = normalizeSpellingToken(word.en);
 
   audio.unlock();
   if (!typedClean) {
@@ -2613,8 +2929,8 @@ function handleSkill(rawKind) {
         }
       }
     } else if (effMode === 'spelling' && els.spellingInput) {
-      const targetClean = String(word.en || '').replace(/\s+/g, '');
-      const currentClean = els.spellingInput.value.replace(/\s+/g, '');
+      const targetClean = normalizeSpellingToken(word.en);
+      const currentClean = normalizeSpellingToken(els.spellingInput.value);
       let prefixLen = 0;
       while (
         prefixLen < currentClean.length &&
@@ -2674,10 +2990,19 @@ function finishRound({ defeated = false } = {}) {
 
   const sessionStats = recordSessionResult({ wordsCount: state.roundHitsCount || total });
 
-  const unit = state.unitId ? UNITS.find((u) => u.id === state.unitId) : null;
+  const unit = state.unitId ? getUnitById(state.unitId) : null;
   let unlockedSticker = null;
-  if (!defeated && unit && !state.isWrongOnlyMode && !state.isBossTrial) {
+  if (!defeated && unit && !state.isWrongOnlyMode && !state.isBossTrial && !state.isClimbMode) {
     unlockedSticker = unlockSticker(unit.id, stars);
+  }
+
+  let climbRes = null;
+  if (state.isClimbMode) {
+    climbRes = recordClimbResult(state.climbTier, accuracy, defeated, state.edition);
+    state.climbResult = climbRes;
+    if (climbRes.bonusCoins > 0) {
+      state.roundCoinsEarned += climbRes.bonusCoins;
+    }
   }
 
   if (els.resultStars) {
@@ -2806,6 +3131,41 @@ function finishRound({ defeated = false } = {}) {
       right.append(tag, favBtn, speakBtn);
       li.append(left, right);
       els.resultWordList.appendChild(li);
+    }
+  }
+
+  if (els.resultClimbBanner) {
+    if (state.isClimbMode && climbRes) {
+      els.resultClimbBanner.classList.remove('hidden');
+      const curMeta = CLIMB_TIERS[state.climbTier] || CLIMB_TIERS[0];
+      const nextMeta = CLIMB_TIERS[climbRes.nextTier] || curMeta;
+      if (climbRes.promoted) {
+        els.resultClimbBanner.className = 'result-climb-banner is-promoted';
+        els.resultClimbBanner.textContent = `阶梯晋级！成功解锁 第${climbRes.nextTier + 1}阶 · ${nextMeta.label}（额外 +${climbRes.bonusCoins} 星币）`;
+      } else if (climbRes.reachedTop) {
+        els.resultClimbBanner.className = 'result-climb-banner is-promoted';
+        els.resultClimbBanner.textContent = `巅峰通关！已制霸 3–6 年级全部 8 阶词库（额外 +${climbRes.bonusCoins} 星币）`;
+      } else if (climbRes.passed) {
+        els.resultClimbBanner.className = 'result-climb-banner';
+        els.resultClimbBanner.textContent = `第${state.climbTier + 1}阶·${curMeta.short} 稳步通关！已保级，再冲下一阶（+${climbRes.bonusCoins} 星币）`;
+      } else {
+        els.resultClimbBanner.className = 'result-climb-banner is-keep';
+        els.resultClimbBanner.textContent = `稳步巩固中！第${state.climbTier + 1}阶不掉级，准确率达到 80% 即可晋级下一阶！`;
+      }
+    } else {
+      els.resultClimbBanner.classList.add('hidden');
+    }
+  }
+
+  if (els.btnResultNextClimb) {
+    const showNext =
+      state.isClimbMode &&
+      climbRes &&
+      (climbRes.promoted || (climbRes.passed && state.climbTier < CLIMB_TIERS.length - 1));
+    els.btnResultNextClimb.classList.toggle('hidden', !showNext);
+    if (showNext) {
+      const nextMeta = CLIMB_TIERS[climbRes.nextTier] || CLIMB_TIERS[0];
+      els.btnResultNextClimb.textContent = `冲刺第${climbRes.nextTier + 1}阶（${nextMeta.short}）→`;
     }
   }
 
@@ -3107,15 +3467,31 @@ function bindEvents() {
     renderHome();
   });
 
+  // 教材版本切换（人教 PEP ⇄ 剑桥 Join In）
+  document.querySelectorAll('.edition-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      audio.unlock();
+      audio.playSfx('click');
+      switchEdition(btn.dataset.edition);
+    });
+  });
+
+  // 3→6 年级阶梯爬坡开战
+  els.btnStartClimb?.addEventListener('click', () => {
+    audio.unlock();
+    audio.playSfx('click');
+    startClimbRound();
+  });
+
   // 单元远征年级 & 贴纸切换
   document.querySelectorAll('.grade-tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       audio.unlock();
       audio.playSfx('click');
-      const sem = tab.dataset.semester;
-      state.semester = sem === 'g3s2' || sem === 'stickers' ? sem : 'g3s1';
+      const sem = tab.dataset.semester || 'g3s1';
+      state.semester = sem === 'stickers' || VALID_SEMESTER_IDS.has(sem) ? sem : 'g3s1';
       if (state.semester !== 'stickers') {
-        const firstInSem = UNITS.find((u) => u.grade === state.semester);
+        const firstInSem = getActiveUnits().find((u) => u.grade === state.semester);
         if (firstInSem) state.selectedUnitId = firstInSem.id;
       }
       renderHome();
@@ -3303,10 +3679,19 @@ function bindEvents() {
     }
   });
 
+  els.btnResultNextClimb?.addEventListener('click', () => {
+    audio.unlock();
+    audio.playSfx('click');
+    const nextTier = state.climbResult?.nextTier ?? getClimbState(state.edition).tier;
+    startClimbRound(nextTier);
+  });
+
   els.btnResultReplay?.addEventListener('click', () => {
     audio.unlock();
     audio.playSfx('click');
-    if (state.isBossTrial) {
+    if (state.isClimbMode) {
+      startClimbRound(state.climbTier);
+    } else if (state.isBossTrial) {
       startBossTrial(state.bossTier);
     } else if (state.unitId) {
       startUnitRound(state.unitId, state.isWrongOnlyMode);
@@ -3384,9 +3769,18 @@ function registerDebugHook() {
       const arsenal = getArsenal();
       const enc = getCurrentEncounter();
       const rhythmMax = getCurrentRhythmMax();
+      const climb = getClimbState(state.edition);
+      const edMeta = getEditionMeta(state.edition);
       return {
         screen: state.screen,
         activeTab: state.activeTab,
+        edition: state.edition,
+        editionLabel: edMeta.shortLabel,
+        editionUnitCount: getActiveUnits().length,
+        editionWordCount: getActiveWords().length,
+        climbTier: state.isClimbMode ? state.climbTier : climb.tier,
+        climbBestTier: climb.bestTier,
+        isClimbMode: state.isClimbMode,
         mode: state.mode,
         effectiveMode: getEffectiveMode(),
         difficulty: state.difficulty,
@@ -3422,7 +3816,7 @@ function registerDebugHook() {
         ultCharge: state.ultCharge,
         hasShield: state.hasShield,
         dailySeconds: state.dailySeconds,
-        wrongCount: getWrongWords().length,
+        wrongCount: getWrongWords(null, state.edition).length,
         isAnimatingShot: state.isAnimatingShot,
         level: prof.level,
         xp: prof.xp,
@@ -3433,7 +3827,16 @@ function registerDebugHook() {
         roundSize: state.roundSize,
         favoriteCount: getFavoriteWords().length,
         enemyMode: stage ? stage.state.enemyMode : 'idle',
+        currentOptionsEn: state.currentOptions.map((o) => o.en),
       };
+    },
+    setEdition: (ed) => {
+      switchEdition(ed);
+      return state.edition;
+    },
+    startClimb: (tier = null) => {
+      startClimbRound(tier);
+      return state.climbTier;
     },
     grantCoins: (amount = 100) => {
       const res = addReward({ xp: 0, coins: Number(amount) || 0 });
